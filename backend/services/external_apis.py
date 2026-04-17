@@ -18,7 +18,7 @@ class WeatherService:
         params = {
             "latitude": latitude,
             "longitude": longitude,
-            "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,relative_humidity_2m,wind_speed_10m_max",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_sum,relative_humidity_2m_mean,wind_speed_10m_max",
             "forecast_days": days,
             "timezone": "auto"
         }
@@ -38,7 +38,7 @@ class WeatherService:
                         "temperature_max": daily_data["temperature_2m_max"][i],
                         "temperature_min": daily_data["temperature_2m_min"][i],
                         "rainfall": daily_data["precipitation_sum"][i],
-                        "humidity": daily_data.get("relative_humidity_2m", [70])[0] if daily_data.get("relative_humidity_2m") else 70,
+                        "humidity": daily_data.get("relative_humidity_2m_mean", [70])[i] if daily_data.get("relative_humidity_2m_mean") else 70,
                         "wind_speed": daily_data["wind_speed_10m_max"][i],
                         "weather_condition": WeatherService._determine_weather_condition(
                             daily_data["precipitation_sum"][i],
@@ -352,26 +352,19 @@ class GeolocationService:
         """
         Get location information from coordinates
         """
-        import time
-        
         params = {
             "lat": latitude,
             "lon": longitude,
             "format": "json",
-            "addressdetails": 1,
-            "_": int(time.time() * 1000)  # Cache-busting timestamp
+            "addressdetails": 1
         }
         
         headers = {
-            "User-Agent": "CropRecommendationSystem/1.0",
-            "Cache-Control": "no-cache, no-store, must-revalidate",  # Prevent caching
-            "Pragma": "no-cache",
-            "Expires": "0"
+            "User-Agent": "CropRecommendationSystem/1.0"
         }
         
         async with httpx.AsyncClient() as client:
             try:
-                print(f"🌍 Fetching location for coordinates: {latitude}, {longitude}")
                 response = await client.get(
                     GeolocationService.BASE_URL, 
                     params=params, 
@@ -390,8 +383,6 @@ class GeolocationService:
                     "postcode": address.get("postcode", "Unknown"),
                     "district": address.get("state_district", "Unknown District")
                 }
-                
-                print(f"✅ Location resolved: {location_info['display_name']}")
                 
                 return location_info
                 

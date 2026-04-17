@@ -3,7 +3,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import asyncio
-from typing import Dict, List
+import logging
+from typing import Dict, List, Optional
+import os
 
 from models.schemas import (
     CropRecommendationRequest, 
@@ -14,12 +16,23 @@ from models.schemas import (
     WeatherForecast,
     MarketAnalysis,
     SoilData,
-    CropAdvisory
+    CropAdvisory,
+    TranslationRequest,
+    TranslationResponse,
+    LanguageDetectionRequest,
+    LanguageDetectionResponse,
+    SupportedLanguagesResponse
 )
 
 from services.crop_service import CropRecommendationService
 from services.external_apis import WeatherService, SoilGridsService, GeolocationService
 from services.market_service import MarketAnalysisService
+from services.translation_service import get_translation_service
+from services.language_detector import get_language_detector
+
+# Setup logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Intelligent Crop Recommendation System",
@@ -42,6 +55,8 @@ weather_service = WeatherService()
 soil_service = SoilGridsService()
 geo_service = GeolocationService()
 market_service = MarketAnalysisService()
+translation_service = get_translation_service()
+language_detector = get_language_detector()
 
 @app.get("/")
 async def root():
@@ -267,7 +282,7 @@ async def analyze_crop(request: CropAnalysisRequest):
                 
             # Temperature parameter (crop-specific but generally 20-35°C)
             temp_val = soil_params.get('temperature', 25)
-            if 20 <= temp_val <= 30:
+            if 20 <= temp_val <= 50:
                 param_scores.append(90)
             elif 15 <= temp_val <= 35:
                 param_scores.append(75)
@@ -706,6 +721,221 @@ async def get_soil_weather_data(latitude: float, longitude: float):
         }
         
         return {"success": False, "data": form_data, "message": "Using estimated data"}
+
+# ==================== TRANSLATION ENDPOINTS ====================
+
+@app.get("/api/translation/languages", response_model=SupportedLanguagesResponse)
+async def get_supported_languages():
+    """Get list of supported languages"""
+    try:
+        languages = translation_service.get_supported_languages()
+        return {"languages": languages}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching languages: {str(e)}")
+
+@app.post("/api/translation/detect", response_model=LanguageDetectionResponse)
+async def detect_language(request: LanguageDetectionRequest):
+    """Detect language of input text"""
+    try:
+        detected_code, confidence = language_detector.detect_language(request.text)
+        language_name = language_detector.get_language_name(detected_code)
+        
+        return {
+            "detected_language": detected_code,
+            "language_name": language_name,
+            "confidence": confidence
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error detecting language: {str(e)}")
+
+@app.post("/api/translation/translate", response_model=TranslationResponse)
+async def translate_text(request: TranslationRequest):
+    """
+    Translate text from source language to target language
+    If source_language is not provided, it will be auto-detected
+    """
+    try:
+        # Auto-detect source language if not provided
+        if request.source_language is None:
+            detected_code, confidence = language_detector.detect_language(request.text)
+            source_lang = detected_code
+            detected_lang = detected_code
+        else:
+            source_lang = request.source_language
+            detected_lang = None
+        
+        # Translate
+        translated = translation_service.translate_text(
+            text=request.text,
+            source_lang=source_lang,
+            target_lang=request.target_language
+        )
+        
+        return {
+            "translated_text": translated,
+            "source_language": source_lang,
+            "target_language": request.target_language,
+            "detected_language": detected_lang
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Translation error: {str(e)}")
+
+@app.post("/api/recommend/multilingual", response_model=ComprehensiveResponse)
+async def get_multilingual_recommendation(request: CropRecommendationRequest):
+    """
+    Get comprehensive crop recommendations with multilingual support
+    
+    The workflow:
+    1. If user inputs are in local language, detect and translate to English
+    2. Process recommendations in English
+    3. Translate results back to user's preferred language
+    """
+    try:
+        preferred_lang = request.preferred_language or "english"
+        logger.info(f"Processing request with preferred language: {preferred_lang}")
+        
+        # Step 1: Get recommendations (already in English from models)
+        # Extract data from request
+        soil_params = request.soil_parameters.dict()
+        location = request.location
+        budget = request.budget_per_hectare
+        
+        # Run all services concurrently for better performance
+        weather_task = weather_service.get_weather_forecast(
+            location.latitude, 
+            location.longitude
+        )
+        
+        soil_task = soil_service.get_soil_data(
+            location.latitude, 
+            location.longitude
+        )
+        
+        location_task = geo_service.get_location_info(
+            location.latitude, 
+            location.longitude
+        )
+        
+        # Wait for all async tasks
+        weather_data, soil_data, location_info = await asyncio.gather(
+            weather_task, soil_task, location_task
+        )
+        
+        # Get crop recommendations
+        crop_recommendations = crop_service.get_crop_recommendations(soil_params, budget)
+        
+        # Get soil treatment suggestions
+        soil_treatments = crop_service.analyze_soil_treatment(soil_params)
+        
+        # Generate rotation plan (use best recommended crop)
+        primary_crop = crop_recommendations[0]['crop'] if crop_recommendations else 'rice'
+        rotation_plan = crop_service.generate_rotation_plan(primary_crop)
+        
+        # Get market analysis for recommended crops
+        crop_names = [rec['crop'] for rec in crop_recommendations[:5]]
+        market_analysis = market_service.get_market_analysis(crop_names)
+        
+        # Generate crop advisory
+        crop_advisory = crop_service.generate_crop_advisory(weather_data, soil_data)
+        
+        # Step 2: Translate results ONLY if needed (not English)
+        should_translate = preferred_lang.lower() not in ['english', 'eng_latn', 'en']
+        
+        if should_translate:
+            logger.info(f"Translating results to {preferred_lang}")
+            try:
+                # Translate text fields in crop recommendations
+                for rec in crop_recommendations:
+                    rec['status'] = translation_service.translate_text(
+                        rec['status'], 'english', preferred_lang
+                    )
+                    rec['growing_season'] = translation_service.translate_text(
+                        rec['growing_season'], 'english', preferred_lang
+                    )
+                    rec['water_requirement'] = translation_service.translate_text(
+                        rec['water_requirement'], 'english', preferred_lang
+                    )
+                
+                # Translate soil treatments
+                for treatment in soil_treatments:
+                    treatment['treatment_suggestion'] = translation_service.translate_text(
+                        treatment['treatment_suggestion'], 'english', preferred_lang
+                    )
+                    treatment['fertilizer_recommendation'] = translation_service.translate_text(
+                        treatment['fertilizer_recommendation'], 'english', preferred_lang
+                    )
+                
+                # Translate rotation plan benefits
+                for plan in rotation_plan:
+                    plan['benefits'] = [
+                        translation_service.translate_text(benefit, 'english', preferred_lang)
+                        for benefit in plan['benefits']
+                    ]
+                
+                # Translate weather conditions
+                for forecast in weather_data:
+                    forecast['weather_condition'] = translation_service.translate_text(
+                        forecast['weather_condition'], 'english', preferred_lang
+                    )
+                
+                # Translate market analysis
+                for analysis in market_analysis:
+                    analysis['price_trend'] = translation_service.translate_text(
+                        analysis['price_trend'], 'english', preferred_lang
+                    )
+                    analysis['demand_level'] = translation_service.translate_text(
+                        analysis['demand_level'], 'english', preferred_lang
+                    )
+                
+                # Translate crop advisory
+                if crop_advisory.get('weather_alert'):
+                    crop_advisory['weather_alert'] = translation_service.translate_text(
+                        crop_advisory['weather_alert'], 'english', preferred_lang
+                    )
+                crop_advisory['planting_recommendation'] = translation_service.translate_text(
+                    crop_advisory['planting_recommendation'], 'english', preferred_lang
+                )
+                crop_advisory['irrigation_advice'] = translation_service.translate_text(
+                    crop_advisory['irrigation_advice'], 'english', preferred_lang
+                )
+                if crop_advisory.get('pest_warning'):
+                    crop_advisory['pest_warning'] = translation_service.translate_text(
+                        crop_advisory['pest_warning'], 'english', preferred_lang
+                    )
+                crop_advisory['harvest_timing'] = translation_service.translate_text(
+                    crop_advisory['harvest_timing'], 'english', preferred_lang
+                )
+                logger.info("Translation completed successfully")
+            except Exception as trans_error:
+                logger.error(f"Translation failed: {trans_error}. Returning English results.")
+                # Continue with English results if translation fails
+        
+        # Format response
+        response = ComprehensiveResponse(
+            crop_recommendations=[
+                CropRecommendation(**rec) for rec in crop_recommendations
+            ],
+            soil_treatments=[
+                SoilTreatment(**treatment) for treatment in soil_treatments
+            ],
+            rotation_plan=[
+                CropRotationPlan(**plan) for plan in rotation_plan
+            ],
+            weather_forecast=[
+                WeatherForecast(**forecast) for forecast in weather_data
+            ],
+            market_analysis=[
+                MarketAnalysis(**analysis) for analysis in market_analysis
+            ],
+            soil_data=SoilData(**soil_data),
+            crop_advisory=CropAdvisory(**crop_advisory),
+            location_info=location_info
+        )
+        
+        return response
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error generating recommendations: {str(e)}")
 
 if __name__ == "__main__":
     import uvicorn

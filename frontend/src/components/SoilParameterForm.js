@@ -328,13 +328,7 @@ const SoilParameterForm = ({ onSubmit, loading }) => {
   const fetchCropList = async () => {
     try {
       console.log('Fetching crop list from /api/crops...');
-      const response = await fetch('/api/crops');
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-      
-      const data = await response.json();
+      const data = await cropAPI.getCrops();
       console.log('Crop list response:', data);
       
       setCropList(data.crops || []);
@@ -1247,7 +1241,7 @@ const SoilParameterForm = ({ onSubmit, loading }) => {
               className={`w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 ${
                 errors.temperature ? 'border-red-500' : 'border-gray-300'
               } ${climateAutoFill ? 'bg-gray-100' : ''}`}
-              placeholder="20-30"
+              placeholder="20-50"
               min="-10"
               max="50"
               step="0.1"

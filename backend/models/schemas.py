@@ -21,6 +21,30 @@ class CropRecommendationRequest(BaseModel):
     location: LocationData
     budget_per_hectare: float
     farm_size_hectares: Optional[float] = 1.0
+    preferred_language: Optional[str] = "english"  # User's preferred language
+
+# Translation-related schemas
+class TranslationRequest(BaseModel):
+    text: str
+    source_language: Optional[str] = None  # Auto-detect if not provided
+    target_language: str
+
+class TranslationResponse(BaseModel):
+    translated_text: str
+    source_language: str
+    target_language: str
+    detected_language: Optional[str] = None
+
+class LanguageDetectionRequest(BaseModel):
+    text: str
+
+class LanguageDetectionResponse(BaseModel):
+    detected_language: str
+    language_name: str
+    confidence: float
+
+class SupportedLanguagesResponse(BaseModel):
+    languages: Dict[str, str]
 
 class OptimalRange(BaseModel):
     min: float

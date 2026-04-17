@@ -5,7 +5,9 @@ import CropRecommendationResults from './components/CropRecommendationResults';
 import CropTreatmentAnalysis from './components/CropTreatmentAnalysis';
 import WeatherDashboard from './components/WeatherDashboard';
 import SoilMap from './components/SoilMap';
+// import LanguageSelector from './components/LanguageSelector';
 import { cropAPI } from './services/api';
+// import { translate } from './utils/translations';
 import './index.css';
 
 function App() {
@@ -16,7 +18,10 @@ function App() {
   const [userLocation, setUserLocation] = useState(null);
   const [locationError, setLocationError] = useState('');
   const [locationLoading, setLocationLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('recommendations'); // 'recommendations' or 'treatment'
+  const [activeTab, setActiveTab] = useState('recommendations');
+  const [selectedLanguage, setSelectedLanguage] = useState(
+    localStorage.getItem('preferredLanguage') || 'english'
+  );
 
   useEffect(() => {
     checkApiHealth();
@@ -50,43 +55,24 @@ function App() {
       
       navigator.geolocation.getCurrentPosition(
         (position) => {
-          const newLocation = {
+          setUserLocation({
             latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy: position.coords.accuracy
-          };
-          setUserLocation(newLocation);
+            longitude: position.coords.longitude
+          });
           setLocationError('');
           setLocationLoading(false);
-          console.log('✅ Fresh GPS location obtained:', {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy: position.coords.accuracy + 'm'
-          });
+          console.log('User location obtained:', position.coords.latitude, position.coords.longitude);
         },
         (error) => {
-          console.error('❌ GPS Error:', error);
-          let errorMessage = 'Unable to access your GPS location.';
-          switch (error.code) {
-            case error.PERMISSION_DENIED:
-              errorMessage = 'Location access denied. Please allow location access in your browser settings.';
-              break;
-            case error.POSITION_UNAVAILABLE:
-              errorMessage = 'Location unavailable. Please check your GPS/location services.';
-              break;
-            case error.TIMEOUT:
-              errorMessage = 'Location request timed out. Please try again.';
-              break;
-            default:
-              errorMessage = 'Unknown error getting location. Please try again.';
-          }
-          setLocationError(errorMessage);
+          console.error('Error getting location:', error);
+          setLocationError('Unable to access your GPS location. Please enter a location manually.');
           setLocationLoading(false);
+          // Don't set a default location - let the user enter one manually
         },
         {
-          enableHighAccuracy: true, // Use GPS instead of network location
-          timeout: 15000, // 15 second timeout
-          maximumAge: 0 // Don't use cached position - always get fresh location
+          enableHighAccuracy: true,
+          timeout: 10000, // 10 second timeout
+          maximumAge: 60000
         }
       );
     } else {
@@ -100,16 +86,36 @@ function App() {
     
     try {
       console.log('Submitting form data:', formData);
-      const result = await cropAPI.getRecommendations(formData);
+      console.log('Selected language:', selectedLanguage);
+      
+      // Add preferred language to the request
+      const requestData = {
+        ...formData,
+        preferred_language: selectedLanguage
+      };
+      
+      console.log('Request with language:', requestData);
+      
+      // Always use multilingual endpoint to support language selection
+      const result = await cropAPI.getMultilingualRecommendations(requestData);
+      
       console.log('Received recommendation data:', result);
       setRecommendationData(result);
     } catch (error) {
       console.error('Error getting recommendations:', error);
-      setError(
-        error.response?.data?.detail || 
-        error.message || 
-        'Failed to get crop recommendations. Please try again.'
-      );
+      
+      // Show more detailed error message
+      let errorMessage = 'Failed to get crop recommendations. ';
+      
+      if (error.code === 'ECONNABORTED') {
+        errorMessage += 'Request timed out. This may happen on first use while downloading translation models (3-4 GB). Please wait a few minutes and try again.';
+      } else if (error.response?.status === 500) {
+        errorMessage += error.response?.data?.detail || 'Server error occurred.';
+      } else {
+        errorMessage += error.message || 'Please try again.';
+      }
+      
+      setError(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -126,12 +132,12 @@ function App() {
       {/* Header */}
       <header className="bg-white shadow-sm border-b">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-4">
             <div className="flex items-center">
               <Sprout className="h-8 w-8 text-green-600 mr-3" />
               <div>
                 <h1 className="text-2xl font-bold text-gray-900">
-                  Intelligent Crop Recommendation System
+                  Crop Recommendation System
                 </h1>
                 <p className="text-sm text-gray-600">
                   AI-powered farming with real-time data integration
@@ -139,24 +145,32 @@ function App() {
               </div>
             </div>
             
-            {/* API Status Indicator */}
-            <div className="flex items-center space-x-2">
-              {apiStatus === 'connected' ? (
-                <>
-                  <CheckCircle className="h-5 w-5 text-green-600" />
-                  <span className="text-sm text-green-600 font-medium">Connected</span>
-                </>
-              ) : apiStatus === 'disconnected' ? (
-                <>
-                  <AlertCircle className="h-5 w-5 text-red-600" />
-                  <span className="text-sm text-red-600 font-medium">Disconnected</span>
-                </>
-              ) : (
-                <>
-                  <Loader className="h-5 w-5 text-yellow-600 animate-spin" />
-                  <span className="text-sm text-yellow-600 font-medium">Checking...</span>
-                </>
-              )}
+            {/* API Status */}
+            <div className="flex items-center space-x-4">
+              {/* <LanguageSelector
+                selectedLanguage={selectedLanguage}
+                onLanguageChange={setSelectedLanguage}
+              /> */}
+              
+              {/* API Status Indicator */}
+              <div className="flex items-center space-x-2">
+                {apiStatus === 'connected' ? (
+                  <>
+                    <CheckCircle className="h-5 w-5 text-green-600" />
+                    <span className="text-sm text-green-600 font-medium">Connected</span>
+                  </>
+                ) : apiStatus === 'disconnected' ? (
+                  <>
+                    <AlertCircle className="h-5 w-5 text-red-600" />
+                    <span className="text-sm text-red-600 font-medium">Disconnected</span>
+                  </>
+                ) : (
+                  <>
+                    <Loader className="h-5 w-5 text-yellow-600 animate-spin" />
+                    <span className="text-sm text-yellow-600 font-medium">Checking...</span>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -234,7 +248,24 @@ function App() {
                   </button>
                 </div>
                 
-                
+             
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Loading Indicator with Translation Info */}
+        {loading && (
+          <div className="mb-6 bg-blue-50 border border-blue-200 rounded-lg p-6">
+            <div className="flex items-center justify-center">
+              <Loader className="h-8 w-8 text-blue-600 animate-spin mr-4" />
+              <div>
+                <h3 className="text-lg font-medium text-blue-800">Processing your request...</h3>
+                <p className="text-sm text-blue-700 mt-1">
+                  {selectedLanguage !== 'english' && selectedLanguage !== 'eng_Latn' 
+                    ? `Using ${selectedLanguage} language. First-time use may take 2-3 minutes to download translation models.`
+                    : 'Analyzing soil parameters and generating recommendations...'}
+                </p>
               </div>
             </div>
           </div>
@@ -252,9 +283,18 @@ function App() {
                 market trends, and budget constraints. Our AI analyzes multiple factors to suggest 
                 the most profitable crops for your farm.
               </p>
+              {selectedLanguage !== 'english' && selectedLanguage !== 'eng_Latn' && (
+                <div className="mt-4 inline-block bg-blue-100 text-blue-800 px-4 py-2 rounded-lg">
+                  <span className="font-medium">🌍 Language:</span> Results will be shown in {selectedLanguage}
+                </div>
+              )}
             </div>
             
-            <SoilParameterForm onSubmit={handleFormSubmit} loading={loading} />
+            <SoilParameterForm 
+              onSubmit={handleFormSubmit} 
+              loading={loading} 
+              selectedLanguage={selectedLanguage}
+            />
             
             {/* Features Preview */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mt-12">
@@ -373,7 +413,10 @@ function App() {
             )}
 
             {/* Main Recommendations */}
-            <CropRecommendationResults data={recommendationData} />
+            <CropRecommendationResults 
+              data={recommendationData} 
+              selectedLanguage={selectedLanguage}
+            />
           </div>
         )}
       </main>

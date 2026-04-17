@@ -69,6 +69,12 @@ export const cropAPI = {
     return response.data;
   },
 
+  // Get supported crop list
+  getCrops: async () => {
+    const response = await api.get('/api/crops');
+    return response.data;
+  },
+
   // Analyze soil treatment
   analyzeSoilTreatment: async (soilParams) => {
     const response = await api.post('/api/soil-treatment', soilParams);
@@ -84,6 +90,18 @@ export const cropAPI = {
   // Health check
   healthCheck: async () => {
     const response = await api.get('/health');
+    return response.data;
+  },
+
+  // Get multilingual recommendations (alias for getRecommendations)
+  getMultilingualRecommendations: async (data) => {
+    const response = await api.post('/api/recommend', data);
+    return response.data;
+  },
+
+  // Analyze crop treatment
+  analyzeCrop: async (data) => {
+    const response = await api.post('/api/recommend', data);
     return response.data;
   }
 };

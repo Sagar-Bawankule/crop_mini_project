@@ -153,7 +153,8 @@ const CropTreatmentAnalysis = () => {
 
     try {
       // Use detailed analysis endpoint for comprehensive results
-      const endpoint = detailedAnalysis ? '/api/analyze-crop-detailed' : '/api/analyze-crop';
+      const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:8000';
+      const endpoint = detailedAnalysis ? `${API_BASE_URL}/api/analyze-crop-detailed` : `${API_BASE_URL}/api/analyze-crop`;
       
       const requestBody = {
         selected_crop: selectedCrop,
@@ -165,6 +166,9 @@ const CropTreatmentAnalysis = () => {
         requestBody.farm_size_hectares = parseFloat(farmSize) || 1;
       }
 
+      console.log('Analyzing crop with:', requestBody);
+      console.log('Endpoint:', endpoint);
+
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -174,7 +178,9 @@ const CropTreatmentAnalysis = () => {
       });
 
       if (!response.ok) {
-        throw new Error(`Analysis failed: ${response.status}`);
+        const errorText = await response.text();
+        console.error('Server response:', errorText);
+        throw new Error(`Analysis failed: ${response.status} - ${errorText}`);
       }
 
       const result = await response.json();
@@ -183,7 +189,8 @@ const CropTreatmentAnalysis = () => {
 
     } catch (error) {
       console.error('Error analyzing crop:', error);
-      alert('Error analyzing crop. Please try again.');
+      const errorMessage = error.message || 'Unknown error occurred';
+      alert(`Error analyzing crop: ${errorMessage}\n\nPlease check:\n1. Backend is running on port 8000\n2. All soil parameters are filled correctly\n3. A crop is selected`);
     } finally {
       setIsAnalyzing(false);
     }
